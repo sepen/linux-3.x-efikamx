@@ -21,6 +21,7 @@
 #include <linux/leds.h>
 #include <linux/input.h>
 #include <linux/delay.h>
+#include <linux/fsl_devices.h>
 #include <linux/io.h>
 #include <linux/spi/flash.h>
 #include <linux/spi/spi.h>
@@ -33,6 +34,7 @@
 #include <mach/hardware.h>
 #include <mach/iomux-mx51.h>
 #include <mach/ipu-v3.h>
+#include <mach/ssi.h>
 
 #include <asm/setup.h>
 #include <asm/mach-types.h>
@@ -65,12 +67,16 @@
 #define EFIKAMX_DISPLAY_RESET	IMX_GPIO_NR(3, 5)
 #define EFIKAMX_HDMI_EN		IMX_GPIO_NR(3, 4)       /* active low */
 
+#define EFIKAMX_AMP_EN		IMX_GPIO_NR(2, 17)
+#define EFIKAMX_AUDIO_CLK_EN	IMX_GPIO_NR(1, 9)	/* active low */
+#define EFIKAMX_HP_DETECT	IMX_GPIO_NR(3, 8)	/* high when plugged */
 
 /* the pci ids pin have pull up. they're driven low according to board id */
 #define MX51_PAD_PCBID0	IOMUX_PAD(0x518, 0x130, 3, 0x0,   0, PAD_CTL_PUS_100K_UP)
 #define MX51_PAD_PCBID1	IOMUX_PAD(0x51C, 0x134, 3, 0x0,   0, PAD_CTL_PUS_100K_UP)
 #define MX51_PAD_PCBID2	IOMUX_PAD(0x504, 0x128, 3, 0x0,   0, PAD_CTL_PUS_100K_UP)
 #define MX51_PAD_PWRKEY	IOMUX_PAD(0x48c, 0x0f8, 1, 0x0,   0, PAD_CTL_PUS_100K_UP | PAD_CTL_PKE)
+#define MX51_PAD_HP_DETECT	IOMUX_PAD(0x6c8, 0x2c8, 4, 0x994, 1, PAD_CTL_PUS_100K_UP)
 
 static iomux_v3_cfg_t mx51efikamx_pads[] = {
 	/* board id */
@@ -111,7 +117,11 @@ static iomux_v3_cfg_t mx51efikamx_pads[] = {
 	/* audio */
 	MX51_PAD_EIM_A23__GPIO2_17,		// mx amp enable
 	MX51_PAD_GPIO1_9__GPIO1_9,		// audio clock en
-	MX51_PAD_DISPB2_SER_RS__GPIO3_8, 	// hp detect
+	MX51_PAD_HP_DETECT,			// hp detect
+	MX51_PAD_AUD3_BB_TXD__AUD3_TXD,
+	MX51_PAD_AUD3_BB_RXD__AUD3_RXD,
+	MX51_PAD_AUD3_BB_CK__AUD3_TXC,
+	MX51_PAD_AUD3_BB_FS__AUD3_TXFS,
 	MX51_PAD_OWIRE_LINE__SPDIF_OUT,
 
 	/* I2C */
@@ -255,6 +265,57 @@ static struct i2c_board_info mx51_efikamx_i2c_display[] __initdata = {
 };
 
 
+static int mx51_efikamx_audio_amp_enable(int enable)
+{
+	gpio_set_value(EFIKAMX_AMP_EN, enable ? 1 : 0);
+	return 0;
+}
+
+/*
+ * The SGTL5000 is the clock master. It hangs off AUDMUX port 3 and is
+ * routed to SSI2 (port 2), and takes its MCLK from a 12.288MHz oscillator.
+ */
+static const struct mxc_audio_platform_data mx51_efikamx_audio_data __initconst = {
+	.ssi_num = 2,
+	.src_port = 2,
+	.ext_port = 3,
+	.hp_gpio = EFIKAMX_HP_DETECT,
+	.hp_active_low = 0,
+	.amp_enable = mx51_efikamx_audio_amp_enable,
+	.sysclk = 12288000,
+};
+
+static const struct imx_ssi_platform_data mx51_efikamx_ssi_data __initconst = {
+	.flags = IMX_SSI_DMA | IMX_SSI_SYN,
+};
+
+static struct i2c_board_info mx51_efikamx_i2c_audio[] __initdata = {
+	{
+	.type = "sgtl5000",
+	.addr = 0x0a,
+	}
+};
+
+static void __init mx51_efikamx_audio_init(void)
+{
+	gpio_request(EFIKAMX_AMP_EN, "audio:amp");
+	gpio_direction_output(EFIKAMX_AMP_EN, 0);
+
+	/* the codec does not answer on the i2c bus without its MCLK */
+	gpio_request(EFIKAMX_AUDIO_CLK_EN, "audio:clk#");
+	gpio_direction_output(EFIKAMX_AUDIO_CLK_EN, 0);
+
+	i2c_register_board_info(1, mx51_efikamx_i2c_audio,
+				ARRAY_SIZE(mx51_efikamx_i2c_audio));
+
+	/* device ids start at 0: this is SSI2 */
+	imx51_add_imx_ssi(1, &mx51_efikamx_ssi_data);
+
+	imx_add_platform_device("imx-sgtl5000", -1, NULL, 0,
+				&mx51_efikamx_audio_data,
+				sizeof(mx51_efikamx_audio_data));
+}
+
 void mx51_efikamx_reset(void)
 {
 	if (system_rev == 0x11)
@@ -367,6 +428,7 @@ static void __init mx51_efikamx_init(void)
 	gpio_direction_input(EFIKAMX_HDMI_IRQ);
 
 	i2c_register_board_info(1, mx51_efikamx_i2c_display, ARRAY_SIZE(mx51_efikamx_i2c_display));
+	mx51_efikamx_audio_init();
 	imx51_add_imx_i2c(1, &mx51_efikamx_i2c_data);
 }
 
