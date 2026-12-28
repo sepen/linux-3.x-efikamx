@@ -183,9 +183,22 @@ struct platform_device *__init imx_add_imx_udc(
 		const struct imx_imx_udc_data *data,
 		const struct imxusb_platform_data *pdata);
 
-#include <mach/ipu.h>
-#include <mach/mx3fb.h>
-#include <mach/mx3_camera.h>
+
+#include <mach/ipu-v3.h>
+struct imx_ipuv3_data {
+        resource_size_t iobase;
+        resource_size_t irq_err;
+        resource_size_t irq;
+};
+struct platform_device *__init imx_add_ipuv3(
+                const struct imx_ipuv3_data *data,
+                const struct imx_ipuv3_platform_data *pdata);
+
+
+struct ipu_platform_data;
+struct mx3fb_platform_data;
+struct mx3_camera_pdata;
+
 struct imx_ipu_core_data {
 	resource_size_t iobase;
 	resource_size_t synirq;
