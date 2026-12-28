@@ -940,6 +940,8 @@ static int clk_ipu_enable(struct clk *clk)
 	reg &= ~MXC_CCM_CLPCR_BYPASS_IPU_LPM_HS;
 	__raw_writel(reg, MXC_CCM_CLPCR);
 
+	pr_crit("ipu clock enabled\n");
+
 	return 0;
 }
 
@@ -958,6 +960,92 @@ static void clk_ipu_disable(struct clk *clk)
 	reg = __raw_readl(MXC_CCM_CLPCR);
 	reg |= MXC_CCM_CLPCR_BYPASS_IPU_LPM_HS;
 	__raw_writel(reg, MXC_CCM_CLPCR);
+
+	pr_crit("ipu clock disabled\n");
+}
+
+static int clk_ipu_di_set_parent(struct clk *clk, struct clk *parent)
+{
+	u32 reg;
+	pr_crit("%s clock %u\n", __func__, clk->id);
+	if (parent !=  &pll3_sw_clk) {
+		pr_crit("%s invalid parent (not PLL3)\n", __func__);
+		return -EINVAL;
+	}
+
+	/* should support other parent sources (LDB for MX53) but not now */
+	pr_crit("%s parent is pll3\n", __func__);
+	reg = __raw_readl(MXC_CCM_CSCMR2);
+	reg &= ~MXC_CCM_CSCMR2_DI_CLK_SEL_MASK(clk->id);
+	__raw_writel(reg, MXC_CCM_CSCMR2);
+
+	return 0;
+}
+
+static unsigned long clk_ipu_di_get_rate(struct clk *clk)
+{
+	u32 reg, mux;
+	u32 div = 1;
+
+	pr_crit("%s clock %u\n", __func__, clk->id);
+
+	reg = __raw_readl(MXC_CCM_CSCMR2);
+	mux = (reg & MXC_CCM_CSCMR2_DI_CLK_SEL_MASK(clk->id)) >>
+		MXC_CCM_CSCMR2_DI_CLK_SEL_OFFSET(clk->id);
+
+	pr_crit("%s mux %u\n", __func__, mux);
+	if (mux == 0) {
+		reg = __raw_readl(MXC_CCM_CDCDR) &
+			MXC_CCM_CDCDR_DI_CLK_PRED_MASK;
+		div = (reg >> MXC_CCM_CDCDR_DI_CLK_PRED_OFFSET) + 1;
+	}
+
+	return clk_get_rate(clk->parent) / div;
+}
+
+static int clk_ipu_di_set_rate(struct clk *clk, unsigned long rate)
+{
+	u32 reg, div;
+	u32 parent_rate = clk_get_rate(clk->parent);
+
+	pr_crit("%s clock %u\n", __func__, clk->id);
+
+	div = parent_rate / rate;
+	if (div == 0)
+		div++;
+	if (((parent_rate / div) != rate) || (div > 8)) {
+		pr_crit("%s rates don't match (%u vs. %lu parent %u) or div > 8 (%u)\n", __func__, parent_rate/div, rate, parent_rate, div);
+		return -EINVAL;
+	}
+
+	if (clk->parent == &pll3_sw_clk) {
+		pr_crit("%s setting %lu\n", __func__, rate);
+		reg = __raw_readl(MXC_CCM_CDCDR);
+		reg &= ~MXC_CCM_CDCDR_DI_CLK_PRED_MASK;
+		reg |= (div - 1) << MXC_CCM_CDCDR_DI_CLK_PRED_OFFSET;
+		__raw_writel(reg, MXC_CCM_CDCDR);
+	} else {
+		pr_crit("%s parent isn't PLL3, bailing\n", __func__);
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static unsigned long clk_ipu_di_round_rate(struct clk *clk, unsigned long rate)
+{
+	u32 div;
+	u32 parent_rate = clk_get_rate(clk->parent);
+
+	pr_crit("%s clock %u\n", __func__, clk->id);
+
+	div = (parent_rate + rate/2) / rate;
+	if (div > 8)
+		div = 8;
+	else if (div == 0)
+		div++;
+
+	pr_crit("%s parent_rate %u div %u returning %u\n", __func__, parent_rate, div, parent_rate/div);
+	return parent_rate / div;
 }
 
 static struct clk ahbmux1_clk = {
@@ -1466,10 +1554,32 @@ DEFINE_CLOCK_FULL(emi_fast_clk, 0, MXC_CCM_CCGR5, MXC_CCM_CCGRx_CG7_OFFSET,
 		NULL, NULL, _clk_ccgr_enable, _clk_ccgr_disable_inwait,
 		&ddr_clk, NULL);
 
-DEFINE_CLOCK(ipu_di0_clk, 0, MXC_CCM_CCGR6, MXC_CCM_CCGRx_CG5_OFFSET,
-		NULL, NULL, &pll3_sw_clk, NULL);
-DEFINE_CLOCK(ipu_di1_clk, 0, MXC_CCM_CCGR6, MXC_CCM_CCGRx_CG6_OFFSET,
-		NULL, NULL, &pll3_sw_clk, NULL);
+static struct clk ipu_di0_clk = {
+	 __INIT_CLK_DEBUG(ipu_di0_clk)
+	.id = 0,
+	.parent = &pll3_sw_clk,
+	.enable_reg = MXC_CCM_CCGR6,
+	.enable_shift = MXC_CCM_CCGRx_CG5_OFFSET,
+	.get_rate = clk_ipu_di_get_rate,
+	.set_parent = clk_ipu_di_set_parent,
+	.round_rate = clk_ipu_di_round_rate,
+	.set_rate = clk_ipu_di_set_rate,
+	.enable = _clk_ccgr_enable,
+	.disable = _clk_ccgr_disable,
+};
+static struct clk ipu_di1_clk = {
+	 __INIT_CLK_DEBUG(ipu_di1_clk)
+	.id = 1,
+	.parent = &pll3_sw_clk,
+	.enable_reg = MXC_CCM_CCGR6,
+	.enable_shift = MXC_CCM_CCGRx_CG6_OFFSET,
+	.get_rate = clk_ipu_di_get_rate,
+	.set_parent = clk_ipu_di_set_parent,
+	.round_rate = clk_ipu_di_round_rate,
+	.set_rate = clk_ipu_di_set_rate,
+	.enable = _clk_ccgr_enable,
+	.disable = _clk_ccgr_disable,
+};
 
 /* PATA */
 DEFINE_CLOCK(pata_clk, 0, MXC_CCM_CCGR4, MXC_CCM_CCGRx_CG0_OFFSET,

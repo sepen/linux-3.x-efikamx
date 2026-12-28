@@ -15,6 +15,8 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/module.h>
+#include <linux/clk.h>
+#include <linux/err.h>
 #include <mach/hardware.h>
 #include <linux/io.h>
 
@@ -150,10 +152,49 @@ int mx50_revision(void)
 }
 EXPORT_SYMBOL(mx50_revision);
 
+/*
+ * The MIPI HSC unit has been removed from the i.MX51 Reference Manual by
+ * the Freescale marketing division. However this did not remove the
+ * hardware from the chip which still needs to be configured for proper
+ * IPU support. Some details are in the IMX51RMAD document (Table 42-7)
+ */
+#define HSC_MCD		0x000
+#define HSC_MCCMC	0x0d8
+#define HSC_MXT_CONF	0x800
+
+#define MCD_BYPASS	0x00000f00
+#define MCCMC_BYPASS	0x0000000c
+#define MXT_CONF_BYPASS	0xF003008B
+
+static void __init ipu_mipi_setup(void)
+{
+	struct clk *hsc_clk;
+	void __iomem *hsc_addr;
+
+	hsc_addr = MX51_IO_ADDRESS(MX51_MIPI_HSC_BASE_ADDR);
+
+	hsc_clk = clk_get_sys(NULL, "mipi_hsp");
+	if (IS_ERR(hsc_clk)) {
+		pr_err("failed to get mipi clock\n");
+		return;
+	}
+	clk_enable(hsc_clk);
+
+	__raw_writel(MCD_BYPASS, hsc_addr + HSC_MCD);
+	__raw_writel(MCCMC_BYPASS, hsc_addr + HSC_MCCMC);
+	__raw_writel(MXT_CONF_BYPASS, hsc_addr + HSC_MXT_CONF);
+
+	clk_disable(hsc_clk);
+	clk_put(hsc_clk);
+}
+
 static int __init post_cpu_init(void)
 {
 	unsigned int reg;
 	void __iomem *base;
+
+	if (cpu_is_mx51())
+		ipu_mipi_setup();
 
 	if (cpu_is_mx51() || cpu_is_mx53()) {
 		if (cpu_is_mx51())
