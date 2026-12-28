@@ -104,8 +104,9 @@ static struct snd_soc_ops imx_sgtl5000_hifi_ops = {
 	.hw_params = sgtl5000_params,
 };
 
-static int sgtl5000_jack_func;
-static int sgtl5000_spk_func;
+/* both outputs start enabled, the line input starts disabled */
+static int sgtl5000_jack_func = 1;
+static int sgtl5000_spk_func = 1;
 static int sgtl5000_line_in_func;
 
 static const char *jack_function[] = { "off", "on"};
@@ -195,11 +196,27 @@ static int sgtl5000_set_line_in(struct snd_kcontrol *kcontrol,
 	return 1;
 }
 
+/* switch the external speaker amplifier along with the output */
+static int spk_amp_event(struct snd_soc_dapm_widget *w,
+			 struct snd_kcontrol *kcontrol, int event)
+{
+	struct mxc_audio_platform_data *plat;
+
+	if (!card_priv.pdev)
+		return 0;
+
+	plat = card_priv.pdev->dev.platform_data;
+	if (plat->amp_enable)
+		plat->amp_enable(SND_SOC_DAPM_EVENT_ON(event) ? 1 : 0);
+
+	return 0;
+}
+
 /* imx_3stack card dapm widgets */
 static const struct snd_soc_dapm_widget imx_3stack_dapm_widgets[] = {
 	SND_SOC_DAPM_MIC("Mic Jack", NULL),
 	SND_SOC_DAPM_LINE("Line In Jack", NULL),
-	SND_SOC_DAPM_SPK("Ext Spk", NULL),
+	SND_SOC_DAPM_SPK("Ext Spk", spk_amp_event),
 	SND_SOC_DAPM_HP("Headphone Jack", NULL),
 };
 
@@ -208,7 +225,7 @@ static const struct snd_kcontrol_new sgtl5000_machine_controls[] = {
 		     sgtl5000_set_jack),
 	SOC_ENUM_EXT("Speaker Function", sgtl5000_enum[1], sgtl5000_get_spk,
 		     sgtl5000_set_spk),
-	SOC_ENUM_EXT("Line In Function", sgtl5000_enum[1], sgtl5000_get_line_in,
+	SOC_ENUM_EXT("Line In Function", sgtl5000_enum[2], sgtl5000_get_line_in,
 		     sgtl5000_set_line_in),
 };
 
@@ -394,3 +411,4 @@ module_exit(imx_sgtl5000_exit);
 MODULE_AUTHOR("Sascha Hauer <s.hauer@pengutronix.de>");
 MODULE_DESCRIPTION("PhyCORE ALSA SoC driver");
 MODULE_LICENSE("GPL");
+MODULE_ALIAS("platform:imx-sgtl5000");
